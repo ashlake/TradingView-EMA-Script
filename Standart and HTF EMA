@@ -1,0 +1,175 @@
+//@version=6
+indicator("EMA 20/50/100/200 + HTF 20/50", overlay=true)
+
+// === Base EMA ===
+mode = input.string("Standard", "Mode", options=["Standard","Custom"])
+emaLen1_custom = input.int(20,  "Custom EMA 1", minval=1)
+emaLen2_custom = input.int(50,  "Custom EMA 2", minval=1)
+emaLen3_custom = input.int(100, "Custom EMA 3", minval=1)
+emaLen4_custom = input.int(200, "Custom EMA 4", minval=1)
+emaLen1 = mode == "Standard" ? 20 : emaLen1_custom
+emaLen2 = mode == "Standard" ? 50 : emaLen2_custom
+emaLen3 = mode == "Standard" ? 100 : emaLen3_custom
+emaLen4 = mode == "Standard" ? 200 : emaLen4_custom
+
+ema1 = ta.ema(close, emaLen1)
+ema2 = ta.ema(close, emaLen2)
+ema3 = ta.ema(close, emaLen3)
+ema4 = ta.ema(close, emaLen4)
+
+// === HTF parametres ===
+htfCalc    = input.string("Auto Multiplier (next TF)", "HTF Calc", options=["Auto Multiplier (next TF)","Manual Multiplier","Security (exact)","Security (exact, auto TF)"])
+manualMult = input.float(4.0, "Manual Multiplier", minval=1, step=0.5)
+htf_tf     = input.timeframe("240", "Security HTF (exact)")
+showHTF20  = input.bool(true,  "Show HTF EMA 20 (dotted)")
+showHTF50  = input.bool(true,  "Show HTF EMA 50 (dotted)")
+
+// === Current TF normalization (simple flags) ===
+var string p = ""
+p := timeframe.period
+is1   = p == "1"
+is3   = p == "3"
+is5   = p == "5"
+is15  = p == "15"
+is30  = p == "30"
+is60  = p == "60"
+is120 = p == "120"
+is240 = p == "240"
+isD   = (p == "D" or p == "1D")
+isW   = (p == "W" or p == "1W")
+isM   = (p == "M" or p == "1M")
+
+// === Automultiplier (simple) ===
+float autoMult = 1.0
+if is1
+    autoMult := 5.0
+else if is3
+    autoMult := 5.0
+else if is5
+    autoMult := 3.0
+else if is15
+    autoMult := 4.0
+else if is30
+    autoMult := 4.0
+else if is60
+    autoMult := 4.0
+else if is120
+    autoMult := 2.0
+else if is240
+    autoMult := 6.0
+else if isD
+    autoMult := 7.0
+else if isW
+    autoMult := 4.333
+else
+    autoMult := 1.0
+
+// === Autochoose TF дfor Security (exact, auto TF) ===
+string autoSecTF = "240"
+if is1 or is3 or is5
+    autoSecTF := "60"          // → H1
+else if is15 or is30 or is60
+    autoSecTF := "240"         // → H4
+else if is120
+    autoSecTF := "480"         // → H8
+else if is240
+    autoSecTF := "D"           // → D1
+else if isD
+    autoSecTF := "W"           // → W1
+else if isW
+    autoSecTF := "M"           // → M1
+else if isM
+    autoSecTF := "M"
+
+// === helper: readable suffix from TF-string ===
+f_tfSuffix(tf) =>
+    tfN = tf == "1D" ? "D" : tf == "1W" ? "W" : tf == "1M" ? "M" : tf
+    out = ""
+    if tfN == "D" or str.contains(tfN, "D")
+        dn = tfN == "D" ? 1 : int(str.tonumber(str.replace(tfN, "D", "")))
+        out := "D" + str.tostring(dn)
+    else if tfN == "W" or str.contains(tfN, "W")
+        wn = tfN == "W" ? 1 : int(str.tonumber(str.replace(tfN, "W", "")))
+        out := "W" + str.tostring(wn)
+    else if tfN == "M" or str.contains(tfN, "M")
+        mn = tfN == "M" ? 1 : int(str.tonumber(str.replace(tfN, "M", "")))
+        out := "M" + str.tostring(mn)
+    else
+        mins = int(str.tonumber(tfN))
+        out := mins % 60 == 0 ? "H" + str.tostring(mins/60) : str.tostring(mins) + "m"
+    out
+
+// === Lables suffix: depends on the mode ===
+string labelSuffix = ""
+if htfCalc == "Security (exact)"
+    labelSuffix := f_tfSuffix(htf_tf)
+else if htfCalc == "Security (exact, auto TF)"
+    labelSuffix := f_tfSuffix(autoSecTF)
+else
+    if is1 or is3 or is5
+        labelSuffix := "H1"
+    else if is15 or is30 or is60
+        labelSuffix := "H4"
+    else if is120
+        labelSuffix := "H8"
+    else if is240
+        labelSuffix := "D1"
+    else if isD
+        labelSuffix := "W1"
+    else if isW
+        labelSuffix := "M1"
+    else
+        labelSuffix := ""
+
+// ===  HTF Sources ===
+// Approximation 
+useMult = htfCalc == "Auto Multiplier (next TF)" or htfCalc == "Manual Multiplier"
+effMult = htfCalc == "Manual Multiplier" ? manualMult : autoMult
+len20_htf_m = int(math.round(20 * effMult))
+len50_htf_m = int(math.round(50 * effMult))
+htfEma20_m  = ta.ema(close, len20_htf_m)
+htfEma50_m  = ta.ema(close, len50_htf_m)
+
+// Security (exact): manual TF or auto-TF
+secTF = htfCalc == "Security (exact, auto TF)" ? autoSecTF : htf_tf
+htfEma20_s = request.security(syminfo.tickerid, secTF, ta.ema(close, 20), barmerge.gaps_off, barmerge.lookahead_off)
+htfEma50_s = request.security(syminfo.tickerid, secTF, ta.ema(close, 50), barmerge.gaps_off, barmerge.lookahead_off)
+
+// Source
+htfEma20_src = useMult ? htfEma20_m : htfEma20_s
+htfEma50_src = useMult ? htfEma50_m : htfEma50_s
+
+// Applying Checkboxes
+htfEma20 = showHTF20 ? htfEma20_src : na
+htfEma50 = showHTF50 ? htfEma50_src : na
+
+// === Drawing ===
+plot(ema1, color=color.red,    title="EMA 1", linewidth=2)
+plot(ema2, color=color.orange, title="EMA 2", linewidth=2)
+plot(ema3, color=color.aqua,   title="EMA 3", linewidth=2)
+plot(ema4, color=color.blue,   title="EMA 4", linewidth=2)
+plot(htfEma20, color=color.new(color.red,    40), title="HTF EMA 20", linestyle=plot.linestyle_dotted)
+plot(htfEma50, color=color.new(color.orange, 40), title="HTF EMA 50", linestyle=plot.linestyle_dotted)
+
+// === HTF Lables ===
+labelOffsetBars = input.int(0, "HTF Label Offset (bars to the right)", minval=0, step=1)
+var label l20 = na
+var label l50 = na
+if barstate.islast
+    x = bar_index + labelOffsetBars
+    if showHTF20 and not na(htfEma20)
+        if na(l20)
+            l20 := label.new(x, htfEma20, "EMA20 " + labelSuffix, xloc=xloc.bar_index, style=label.style_label_left, textcolor=color.red, color=color.new(color.red,85), size=size.tiny)
+        else
+            label.set_x(l20, x), label.set_y(l20, htfEma20), label.set_text(l20, "EMA20 " + labelSuffix), label.set_textcolor(l20, color.red), label.set_color(l20, color.new(color.red,85))
+    else
+        if not na(l20)
+            label.delete(l20), l20 := na
+    if showHTF50 and not na(htfEma50)
+        if na(l50)
+            l50 := label.new(x, htfEma50, "EMA50 " + labelSuffix, xloc=xloc.bar_index, style=label.style_label_left, textcolor=color.orange, color=color.new(color.orange,85), size=size.tiny)
+        else
+            label.set_x(l50, x), label.set_y(l50, htfEma50), label.set_text(l50, "EMA50 " + labelSuffix), label.set_textcolor(l50, color.orange), label.set_color(l50, color.new(color.orange,85))
+    else
+        if not na(l50)
+            label.delete(l50), l50 := na
